@@ -1,12 +1,14 @@
 # Executive summary for the mobility director
-*AI-generated draft (Claude). Review, edit and keep this mark as your course requires.*
+*AI-generated draft (Claude), reviewed by the student.*
 
-**Delivered each month:** daily ride counts and durations with the day's weather, the hourly pattern of use by season, and departures and arrivals by station and day.
+**Delivered each month.** Clean daily ride counts and durations joined with the day's weather, the hourly pattern of use by season, and departures and arrivals per station per day. Analysts query one database instead of three incompatible BIXI file formats.
 
-**Watched automatically:** a change in BIXI's file format or a failed quality check stops the update. Season-to-season changes in trip length, hour, weekday, station use and volume are reported.
+**Watched automatically.** A change in the format of BIXI's files stops the update with a clear message instead of loading bad data. Quality checks stop the update when values are impossible. Each new season is compared with the previous one for trip length, hour of day, weekday, station use and ride volume.
 
-**Cannot yet answer:** how members and occasional riders differ since 2022; how one station evolved across 2022; anything about individual bikes or bike type.
+**What the first three seasons show.** About 5.5 million rides in 2021, 11.5 million in 2023 and 13.0 million in 2024 were processed (1.5 to 2.3 percent removed as invalid). Typical trips stay about 10 to 11 minutes and the evening peak stays at 17:00 every year. Station use shifted noticeably: the network grew from about 800 to over 1,000 stations. Rides per day cannot be compared between years yet, because the files cover different periods.
 
-**Requested from BIXI:** a ride id, stable station ids, bike type and the membership flag.
+**What it cannot answer yet.** How members and occasional riders differ since 2022, because BIXI stopped publishing the membership flag. How one station evolved across 2022, because stations were identified by code before and by name after. Anything about individual bikes or bike types.
 
-**Results from real seasons:** _add two or three findings after your real-data run._
+**Data to request from BIXI.** A native ride id, stable station ids after 2022, the bike type, the membership flag, and dock capacity.
+
+**Status.** The monthly run works from the command line. Automatic scheduling on Google Cloud is not yet in place.
