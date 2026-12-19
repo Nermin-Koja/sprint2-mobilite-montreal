@@ -1,0 +1,223 @@
+diff -ru -x __pycache__ -N /tmp/src_orig/bronze.py src/bronze.py
+--- /tmp/src_orig/bronze.py	2026-12-12 15:53:32.478163517 +0000
++++ src/bronze.py	2026-12-12 15:53:32.510132585 +0000
+@@ -39,6 +39,8 @@
+     digest = sha256(path)
+     existing = db["file_manifest"].find_one({"sha256": digest})
+     if existing:
++        if existing["schema_era"] == "UNKNOWN":  # AI-generated: keep the clear message on re-runs
++            raise SchemaDriftError(f"{path.name}: header {existing['columns']} matches no registered era.")
+         return existing
+     header = pd.read_csv(path, nrows=0).columns.tolist()
+     try:
+diff -ru -x __pycache__ -N /tmp/src_orig/drift.py src/drift.py
+--- /tmp/src_orig/drift.py	2026-12-12 15:53:32.478669304 +0000
++++ src/drift.py	2026-12-12 16:27:53.704860773 +0000
+@@ -18,6 +18,7 @@
+ from scipy import stats
+ 
+ from . import config
++from .schema_registry import read_stations, norm_name
+ from .silver import read_silver_rides
+ from .storage import gold_engine, qualify, bronze_db
+ from . import storage
+@@ -45,6 +46,17 @@
+     return "stable" if p < 0.10 else "moderate" if p < 0.25 else "major"
+ 
+ 
++# AI-generated (Claude)
++def codes_to_names(keys: pd.Series, season: int) -> pd.Series:
++    """Compare stations by name across eras, using the season's station file when there is one."""
++    files = [p for p in (config.BRONZE / "bixi").rglob("*.csv") if "tation" in p.name.lower() and str(season) in p.name]
++    if not files:
++        return keys
++    st = read_stations(files[0])
++    names = dict(zip("code:" + st["code"], "name:" + st["name"].map(norm_name)))
++    return keys.map(names).fillna(keys)
++
++
+ def drift_report(ref_season: int, cur_season: int, sample: int = 200_000) -> pd.DataFrame:
+     rides = read_silver_rides([ref_season, cur_season])
+     ref = rides[rides["season"] == ref_season]; cur = rides[rides["season"] == cur_season]
+@@ -73,13 +85,14 @@
+     add("duration_sec", "psi", p, f"median {np.median(d_ref)/60:.1f} -> {np.median(d_cur)/60:.1f} min; KS p={ks.pvalue:.2g}", level(p))
+     h_ref = ref["start_ts"].dt.tz_convert(config.TZ).dt.hour.values; h_cur = cur["start_ts"].dt.tz_convert(config.TZ).dt.hour.values
+     p = psi(h_ref, h_cur, np.arange(0, 25)); add("hour_of_day", "psi", p, f"peak hour {np.bincount(h_ref).argmax()} -> {np.bincount(h_cur).argmax()}", level(p))
+-    p = psi_categorical(ref["start_station_key"], cur["start_station_key"])
+-    add("start_station_mix", "psi", p, f"stations {ref['start_station_key'].nunique()} -> {cur['start_station_key'].nunique()} (keys differ across eras: codes vs names)", level(p))
++    k_ref = codes_to_names(ref["start_station_key"], ref_season); k_cur = codes_to_names(cur["start_station_key"], cur_season)
++    p = psi_categorical(k_ref, k_cur)
++    add("start_station_mix", "psi", p, f"stations {k_ref.nunique()} -> {k_cur.nunique()} (codes mapped to names where a station file exists)", level(p))
+     wr = ref["start_ts"].dt.tz_convert(config.TZ).dt.weekday.values; wc = cur["start_ts"].dt.tz_convert(config.TZ).dt.weekday.values
+     p = psi(wr, wc, np.arange(0, 8)); add("weekday", "psi", p, f"weekend share {np.mean(wr>=5):.2f} -> {np.mean(wc>=5):.2f}", level(p))
+     vol_ref = rides[rides["season"] == ref_season].groupby(rides["start_ts"].dt.tz_convert(config.TZ).dt.date).size()
+     vol_cur = rides[rides["season"] == cur_season].groupby(rides["start_ts"].dt.tz_convert(config.TZ).dt.date).size()
+-    add("daily_volume", "level", vol_cur.mean() / max(vol_ref.mean(), 1) - 1, f"mean rides/day {vol_ref.mean():.0f} -> {vol_cur.mean():.0f}", "growth" if vol_cur.mean() > vol_ref.mean() else "decline")
++    add("daily_volume", "level", vol_cur.mean() / max(vol_ref.mean(), 1) - 1, f"mean rides/day {vol_ref.mean():.0f} -> {vol_cur.mean():.0f}", "growth" if vol_cur.mean() > vol_ref.mean() else "decline" if vol_cur.mean() < vol_ref.mean() else "stable")  # AI-generated fix
+ 
+     rep = pd.DataFrame(rows)
+     eng = gold_engine(); t = qualify("ops.drift_report")
+diff -ru -x __pycache__ -N /tmp/src_orig/gcs.py src/gcs.py
+--- /tmp/src_orig/gcs.py	1970-01-01 00:00:00.000000000 +0000
++++ src/gcs.py	2026-12-12 16:27:53.705323027 +0000
+@@ -0,0 +1,15 @@
++"""AI-generated (Claude). Copy bronze files from gs://<GCS_BUCKET>/bronze/ to local disk."""
++from . import config
++
++
++def pull_bronze() -> int:
++    from google.cloud import storage
++    n = 0
++    for blob in storage.Client().list_blobs(config.GCS_BUCKET, prefix="bronze/"):
++        if blob.name.endswith("/"):
++            continue
++        dest = config.DATA / blob.name
++        dest.parent.mkdir(parents=True, exist_ok=True)
++        blob.download_to_filename(dest)
++        n += 1
++    return n
+diff -ru -x __pycache__ -N /tmp/src_orig/gold.py src/gold.py
+--- /tmp/src_orig/gold.py	2026-12-12 15:53:32.478686660 +0000
++++ src/gold.py	2026-12-12 16:27:53.703882136 +0000
+@@ -101,7 +101,9 @@
+     # ops tables from the bronze store
+     man = pd.DataFrame(bronze_db()["file_manifest"].find({}))
+     if not man.empty:
+-        man = man.drop(columns=[c for c in ["_id"] if c in man.columns]); man["columns"] = man["columns"].map(json.dumps)
++        # AI-generated: keep only the columns in sql/schema.sql (download_bixi adds others)
++        man = man[man["kind"] != "zip"].reindex(columns=["file_name", "path", "kind", "sha256", "size_bytes", "columns", "schema_era", "registered_at", "processed", "rows_in", "rows_out", "processed_at"])
++        man["columns"] = man["columns"].map(json.dumps)
+         eng = gold_engine()
+         with eng.begin() as con:
+             try: con.execute(text(f"DELETE FROM {qualify('ops.schema_registry')}"))
+@@ -111,7 +113,7 @@
+     dq = pd.DataFrame(bronze_db()["dq_results"].find({}))
+     if not dq.empty:
+         dq = dq.drop(columns=[c for c in ["_id"] if c in dq.columns])
+-        for c in ("cleaning_log", "warnings", "partitions"):
++        for c in ("cleaning_log", "warnings", "partitions", "seasons"):
+             if c in dq.columns: dq[c] = dq[c].map(lambda v: json.dumps(v, default=str))
+         eng = gold_engine()
+         with eng.begin() as con:
+diff -ru -x __pycache__ -N /tmp/src_orig/run_pipeline.py src/run_pipeline.py
+--- /tmp/src_orig/run_pipeline.py	2026-12-12 15:53:32.478698791 +0000
++++ src/run_pipeline.py	2026-12-12 16:27:53.705750193 +0000
+@@ -54,6 +54,10 @@
+     try:
+         if a.drift and not (a.sample or a.season):
+             print(drift_report(*a.drift).to_string(index=False)); return 0
++        # AI-generated: a Cloud Run container starts with an empty disk
++        if config.GCS_BUCKET:
++            from .gcs import pull_bronze
++            print(f"pulled {pull_bronze()} files from gs://{config.GCS_BUCKET}/bronze/")
+         # ---- bronze: weather
+         if not a.skip_weather:
+             if a.sample:
+diff -ru -x __pycache__ -N /tmp/src_orig/schema_registry.py src/schema_registry.py
+--- /tmp/src_orig/schema_registry.py	2026-12-12 15:53:32.478708549 +0000
++++ src/schema_registry.py	2026-12-12 15:53:32.508659259 +0000
+@@ -77,13 +77,13 @@
+         out["start_ts"] = pd.to_datetime(df["start_date"], errors="coerce").dt.tz_localize(config.TZ, ambiguous="NaT", nonexistent="NaT")
+         out["end_ts"] = pd.to_datetime(df["end_date"], errors="coerce").dt.tz_localize(config.TZ, ambiguous="NaT", nonexistent="NaT")
+         out["duration_sec"] = pd.to_numeric(df["duration_sec"], errors="coerce")
+-        out["start_station_key"] = "code:" + df[s_col].astype(str).str.strip()
+-        out["end_station_key"] = "code:" + df[e_col].astype(str).str.strip()
++        out["start_station_key"] = station_key(df[s_col])
++        out["end_station_key"] = station_key(df[e_col])
+         out["is_member"] = pd.to_numeric(df["is_member"], errors="coerce")
+         for side, col in (("start", s_col), ("end", e_col)):
+             if stations is not None:
+                 st = stations.set_index("code")
+-                codes = df[col].astype(str).str.strip()
++                codes = station_key(df[col]).str.removeprefix("code:")
+                 out[f"{side}_lat"] = codes.map(st["latitude"]).values
+                 out[f"{side}_lon"] = codes.map(st["longitude"]).values
+             else:
+@@ -110,6 +110,13 @@
+     return out[config.SILVER_COLUMNS]
+ 
+ 
++# AI-generated (Claude)
++def station_key(col: pd.Series) -> pd.Series:
++    """Blank cells turn a code column into floats (6001 -> "6001.0"); strip that and keep blanks as null."""
++    code = col.astype("string").str.strip().str.replace(r"\.0$", "", regex=True)
++    return ("code:" + code).astype(object).where(code.notna(), None)
++
++
+ def read_stations(path) -> pd.DataFrame:
+     st = pd.read_csv(path)
+     st = st.rename(columns={c: c.strip().lower() for c in st.columns}).rename(columns={"pk": "code"})
+diff -ru -x __pycache__ -N /tmp/src_orig/silver.py src/silver.py
+--- /tmp/src_orig/silver.py	2026-12-12 15:53:32.478719144 +0000
++++ src/silver.py	2026-12-12 16:27:53.703483737 +0000
+@@ -104,7 +104,10 @@
+         s, log = _clean(s)
+         for k, v in log.items():
+             agg_log[k] = agg_log.get(k, 0) + v
+-        RideSchema.validate(s, lazy=False)          # hard gate: raises SchemaError
++        try:                                        # hard gate (AI-generated wrapper)
++            RideSchema.validate(s, lazy=False)
++        except pa.errors.SchemaError as exc:
++            raise QualityGateError(f"{path.name}: {exc}") from exc
+         total_in += len(chunk); total_out += len(s); parts.append(s)
+     df = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=config.SILVER_COLUMNS)
+     # cross-chunk duplicates (same ride_id in two chunks)
+@@ -118,6 +121,7 @@
+     mark_processed(manifest["sha256"], total_in, len(df))
+     result = {"file": path.name, "schema_era": era, "rows_in": total_in, "rows_out": len(df), "cleaning_log": agg_log,
+               "warnings": warnings, "partitions": written}
++    bronze_db()["dq_results"].delete_many({"stage": "silver", "file": path.name})  # AI-generated: rerun replaces
+     bronze_db()["dq_results"].insert_one({"stage": "silver", **result})
+     log_run("silver.rides", "warning" if warnings else "ok", file=path.name, rows_in=total_in, rows_out=len(df), warnings=warnings)
+     return result
+@@ -157,6 +161,7 @@
+     out = config.SILVER / "weather" / f"weather_{year}-{month:02d}.parquet"; df.to_parquet(out, index=False)
+     log["rows_out"] = len(df)
+     res = {"year": year, "month": month, "cleaning_log": log, "partition": str(out.relative_to(config.ROOT))}
++    bronze_db()["dq_results"].delete_many({"stage": "silver_weather", "year": year, "month": month})  # AI-generated
+     bronze_db()["dq_results"].insert_one({"stage": "silver_weather", **res}); log_run("silver.weather", "ok", **res)
+     return res
+ 
+@@ -171,6 +176,7 @@
+     # the same ride can appear in two source files (overlapping extracts): keep one, count it
+     n_dup = int(df.duplicated("ride_id").sum())
+     if n_dup:
++        bronze_db()["dq_results"].delete_many({"stage": "silver_read", "seasons": seasons})  # AI-generated
+         bronze_db()["dq_results"].insert_one({"stage": "silver_read", "seasons": seasons, "cross_file_duplicates_dropped": n_dup,
+                                               "note": "same ride_id in two source files (overlapping extracts)"})
+     return df.drop_duplicates("ride_id")
+diff -ru -x __pycache__ -N /tmp/src_orig/storage.py src/storage.py
+--- /tmp/src_orig/storage.py	2026-12-12 15:53:32.478736114 +0000
++++ src/storage.py	2026-12-12 16:27:53.553754648 +0000
+@@ -118,7 +118,7 @@
+             print("bronze store: MongoDB Atlas")
+             return _bronze
+         except Exception as exc:  # noqa: BLE001
+-            print(f"MongoDB unavailable ({type(exc).__name__}); using local JSONL store")
++            raise RuntimeError(f"MONGODB_URI is set but MongoDB is unreachable ({type(exc).__name__})") from None  # AI-generated
+     _bronze = _JsonlDatabase(config.BRONZE / "_mongo_fallback")
+     print("bronze store: local JSONL (data/bronze/_mongo_fallback)")
+     return _bronze
+@@ -135,14 +135,20 @@
+         return _engine
+     if config.DATABASE_URL:
+         try:
+-            eng = create_engine(config.DATABASE_URL, pool_pre_ping=True)
++            # AI-generated: Neon gives postgresql://, which SQLAlchemy maps to psycopg2 (not installed)
++            url = config.DATABASE_URL
++            for prefix in ("postgresql://", "postgres://"):
++                if url.startswith(prefix):
++                    url = "postgresql+psycopg://" + url[len(prefix):]
++            eng = create_engine(url, pool_pre_ping=True)
+             with eng.connect() as c:
+                 c.execute(text("SELECT 1"))
+             _engine = eng; IS_SQLITE = False
+             print("gold store: Neon PostgreSQL")
+             return _engine
+         except Exception as exc:  # noqa: BLE001
+-            print(f"Postgres unavailable ({type(exc).__name__}); using local SQLite")
++            # AI-generated: a configured store that is down must fail the run, not fall back silently
++            raise RuntimeError(f"DATABASE_URL is set but Postgres is unreachable ({type(exc).__name__})") from None
+     _engine = create_engine(f"sqlite:///{config.GOLD_SQLITE}")
+     IS_SQLITE = True
+     print(f"gold store: SQLite ({config.GOLD_SQLITE.name})")
