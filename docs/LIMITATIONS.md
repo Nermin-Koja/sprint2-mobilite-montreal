@@ -21,7 +21,7 @@ The first 2023 run stopped at the quality gate because 91 rides had no start sta
 - **Weather:** one point for the whole city, fetched for April to November only. Winter days in 2024 have NULL weather.
 
 ## Technical limits
-- The oldest era (2014 to 2020, `era_a`) was not run on real data, only tested on small synthetic files.
+- The oldest era (`era_a`, 2014 to 2020) was run on real data for 2019 only (about 5.6 million rides, drift 2019 to 2021); the other years of that era were not run.
 - Rides starting in the ambiguous fall-back hour (daylight saving) are dropped as unparseable; I did not check how many this affected in real data.
 - Trips outside 1 to 120 minutes are excluded, so long rentals are invisible.
 - There is no native ride id, so two rides with identical times and stations count as duplicates.

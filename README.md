@@ -29,7 +29,7 @@ Exit code 0 means ok, 1 means the run was stopped by a schema change or a failed
 - docs/deploy_evidence/: Google Cloud deployment notes (deployment not done yet)
 
 ## Status
-Real seasons 2021, 2023 and 2024 were processed into Atlas, silver and Neon, with drift reports 2021 to 2023 and 2023 to 2024. The two Google Cloud deployments (Cloud Run Job with Cloud Scheduler, and VM with cron) are not done.
+Real seasons 2019, 2021, 2023 and 2024 were processed into Atlas, silver and Neon, with drift reports 2019 to 2021, 2021 to 2023 and 2023 to 2024. The two Google Cloud deployments (Cloud Run Job with Cloud Scheduler, and VM with cron) are not done.
 
 ## Privacy (Law 25)
 BIXI open data and the weather data contain no personal data. If rides carried a user id, I would collect only what is needed, pseudonymise it before silver, restrict access, set a retention period, publish only aggregates and run a privacy impact assessment.
