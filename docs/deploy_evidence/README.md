@@ -1,25 +1,12 @@
-# Deployment (commands not yet run)
-*AI-generated draft (Claude). Review, edit and keep this mark as your course requires.*
+# Deployment evidence (local substitute, Google Cloud not done)
+*AI-generated draft (Claude), reviewed by the student.*
 
-Follow `docs/deploy_guide.md`, with these corrections.
+Google Cloud deployments were **not done**: the free trial ended and I chose not to enable paid billing. Neither the Cloud Run Job with Cloud Scheduler nor the VM with cron was deployed.
 
-Path A crontab (uses last month's year, so January works):
-```
-15 6 1 * * cd $HOME/REPO && .venv/bin/python -m src.run_pipeline --season $(date -d "last month" +\%Y) --month $(date -d "last month" +\%m) >> data/logs/cron.log 2>&1
-```
-Months with no BIXI season (December to March) will exit 1; schedule months 5-12 (`15 6 1 5-12 *`) to avoid false alerts.
+As a free local substitute I scheduled the same pipeline command with Windows Task Scheduler:
+- `scheduler_config.txt`: the scheduled task settings (monthly, runs `run_scheduled.ps1`).
+- `scheduled_run.log`: log of a run with its exit code (exit code 0 means ok, 1 means stopped).
+- The first manual run failed with exit code 1 because Python could not write arrow characters to the log (Windows encoding); fixed with `PYTHONIOENCODING=utf-8` in `run_scheduled.ps1`.
+- The task stayed in the Queued state when started with `schtasks /Run`, so the script was started by hand for the logged run.
 
-Path B: the job reads bronze files from GCS_BUCKET, so grant its service account `roles/storage.objectViewer` and `roles/secretmanager.secretAccessor`; grant the scheduler's account `roles/run.invoker`. Use `--args="--sample"` for the first test. A job with fixed `--season/--month` repeats that month every time.
-
-## Comparison (fill in from your own runs)
-| | VM + cron | Cloud Run Job |
-|---|---|---|
-| Manual steps | | |
-| Redeploy time | | |
-| Idle cost | | |
-| Where secrets live | | |
-| How failure shows | | |
-| Effect of a host upgrade | | |
-
-## Evidence to add, per path
-Scheduler config, one ok log, one gated-failure log, row counts before and after a rerun.
+A gated failure (exit code 1) is shown in the notebook and by `python demo_checkpoint.py`.
