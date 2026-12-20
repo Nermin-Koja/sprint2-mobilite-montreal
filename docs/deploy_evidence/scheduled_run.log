@@ -1,1 +1,13 @@
 === 2026-12-19 23:01:26 start: --season 2019 --skip-weather
+bronze store: MongoDB Atlas
+silver GÂ… OD_2019-04.csv [era_a] 237,542 GÂ∆ 237,525 rows; warnings: none
+silver GÂ… OD_2019-05.csv [era_a] 790,323 GÂ∆ 790,243 rows; warnings: none
+silver GÂ… OD_2019-06.csv [era_a] 933,409 GÂ∆ 933,274 rows; warnings: none
+silver GÂ… OD_2019-07.csv [era_a] 1,102,846 GÂ∆ 1,102,665 rows; warnings: none
+silver GÂ… OD_2019-08.csv [era_a] 1,045,585 GÂ∆ 1,045,428 rows; warnings: none
+silver GÂ… OD_2019-09.csv [era_a] 870,945 GÂ∆ 870,843 rows; warnings: none
+silver GÂ… OD_2019-10.csv [era_a] 617,195 GÂ∆ 617,144 rows; warnings: none
+gold store: Neon PostgreSQL
+gold: {'gold.daily_rides': 201, 'gold.hourly_profile': 24, 'gold.station_day': 120780, 'gold.weather_daily': 976, 'ops.schema_registry': 14, 'ops.dq_results': 42}
+done in 647.3s
+=== exit code: 0
